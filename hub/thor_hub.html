@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Thor Hub</title>
+<style>
+  :root {
+    --bg: #0b0c0f;
+    --side: #101217;
+    --raise: #16181e;
+    --raise-2: #1c1f26;
+    --line: rgba(255,255,255,.07);
+    --line-2: rgba(255,255,255,.11);
+    --text: #eef0f3;
+    --dim: #9298a3;
+    --faint: #5d626c;
+    --accent: #5b8cff;
+    --accent-2: #7aa2ff;
+    --accent-soft: rgba(91,140,255,.13);
+    --good: #3ecf8e;
+    --bad: #ff6b6b;
+    --ease: cubic-bezier(.2,.8,.2,1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text); overflow: hidden; user-select: none;
+    font: 13.5px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+  }
+  svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.10); border-radius: 10px; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: rgba(255,255,255,.18); }
+  .off { display: none !important; }
+
+  /* ================= frame ================= */
+  .app { display: grid; grid-template-columns: 232px 1fr; height: 100vh; }
+  aside {
+    background: var(--side); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; padding: 18px 14px 14px; gap: 18px; min-width: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+  .brand img { width: 26px; height: 26px; border-radius: 7px; }
+  .brand b { font: 600 15px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -0.01em; }
+
+  .device { background: var(--raise); border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 13px; }
+  .device .top { display: flex; align-items: center; gap: 8px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px rgba(255,107,107,.15); flex: none; transition: background-color .3s, box-shadow .3s; }
+  .dot.on { background: var(--good); box-shadow: 0 0 0 3px rgba(62,207,142,.16); }
+  .device .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .device .state { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .meter { margin-top: 11px; }
+  .meter .row { display: flex; justify-content: space-between; color: var(--dim); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; border-radius: 4px; background: rgba(255,255,255,.08); margin-top: 5px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 4px; background: var(--good); transition: width .6s var(--ease); }
+  .device .ip { color: var(--faint); font-size: 11.5px; margin-top: 9px; font-variant-numeric: tabular-nums; }
+
+  nav { display: flex; flex-direction: column; gap: 2px; }
+  nav button {
+    display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 10px; border-radius: 9px;
+    background: none; border: 0; color: var(--dim); font-weight: 500; font-size: 13.5px; line-height: 1; font-family: inherit; cursor: pointer; text-align: left;
+    transition: background-color .15s, color .15s;
+  }
+  nav button:hover { background: rgba(255,255,255,.04); color: var(--text); }
+  nav button.here { background: var(--accent-soft); color: var(--text); }
+  nav button.here svg { color: var(--accent-2); }
+  nav button:disabled { opacity: .35; pointer-events: none; }
+  .grow { flex: 1; }
+  .side-foot { display: flex; gap: 6px; }
+
+  main { position: relative; min-width: 0; overflow: hidden; }
+  .pane { position: absolute; inset: 0; overflow-y: auto; padding: 30px 36px 90px; opacity: 0; pointer-events: none; transform: translateY(6px);
+    transition: opacity .22s ease, transform .3s var(--ease); }
+  .pane.here { opacity: 1; pointer-events: auto; transform: none; }
+  .pane-in { max-width: 1100px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; }
+  .head { margin-bottom: 22px; display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  .head h1 { margin: 0; font: 600 24px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -0.02em; }
+  .head p { margin: 5px 0 0; color: var(--dim); }
+
+  /* ================= controls ================= */
+  button.btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap;
+    font-weight: 500; font-size: 13px; line-height: 1; font-family: inherit; color: var(--text); cursor: pointer;
+    background: var(--raise-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 15px;
+    transition: transform .12s var(--ease), background-color .15s, border-color .15s, opacity .15s;
+  }
+  button.btn:hover { background: #242832; }
+  button.btn:active, nav button:active, .screen-face:active { transform: scale(.97); transition-duration: 50ms; }
+  button.btn.primary { background: var(--accent); border-color: transparent; color: #fff; box-shadow: 0 8px 22px -10px rgba(91,140,255,.9); }
+  button.btn.primary:hover { background: var(--accent-2); }
+  button.btn.quiet { background: transparent; border-color: transparent; color: var(--dim); }
+  button.btn.quiet:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  button.btn.icon { padding: 9px; }
+  button.btn.big { padding: 14px 20px; font-size: 14px; border-radius: 12px; }
+  button:disabled { opacity: .35; pointer-events: none; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .segmented { display: inline-flex; padding: 3px; background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 11px; position: relative; }
+  .segmented button { position: relative; z-index: 1; border: 0; background: none; color: var(--dim); font-weight: 500; font-size: 12.5px; line-height: 1; font-family: inherit;
+    padding: 8px 14px; border-radius: 8px; cursor: pointer; display: inline-flex; gap: 7px; align-items: center; transition: color .2s; }
+  .segmented button.here { color: var(--text); }
+  .segmented .thumb { position: absolute; z-index: 0; top: 3px; bottom: 3px; border-radius: 8px; background: var(--raise-2);
+    box-shadow: 0 1px 0 rgba(255,255,255,.06) inset, 0 2px 8px rgba(0,0,0,.35); transition: left .32s var(--ease), width .32s var(--ease); }
+  .segmented svg { width: 15px; height: 15px; }
+
+  .switch { display: inline-flex; align-items: center; gap: 10px; color: var(--dim); cursor: pointer; }
+  .switch input { display: none; }
+  .switch span { width: 34px; height: 20px; border-radius: 99px; background: rgba(255,255,255,.14); position: relative; transition: background-color .2s; flex: none; }
+  .switch span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .28s var(--ease); }
+  .switch input:checked + span { background: var(--good); }
+  .switch input:checked + span::after { transform: translateX(14px); }
+
+  input[type=text], textarea {
+    font: inherit; color: var(--text); background: var(--raise); border: 1px solid var(--line-2); border-radius: 10px;
+    padding: 10px 12px; user-select: text; transition: border-color .15s, background-color .15s;
+  }
+  input[type=text]:focus, textarea:focus { outline: none; border-color: rgba(91,140,255,.6); background: #181b22; }
+  ::placeholder { color: var(--faint); }
+  .muted { color: var(--dim); }
+  .small { font-size: 12px; }
+  kbd { font-weight: 500; font-size: 11px; line-height: 1; font-family: inherit; color: inherit; opacity: .7; border: 1px solid currentColor; border-radius: 5px; padding: 2px 5px; }
+
+  /* ================= screens ================= */
+  .stage { display: grid; grid-template-columns: minmax(200px, 520px) minmax(270px, 1fr); gap: clamp(24px, 4vw, 48px); align-items: center; flex: 1; }
+  .thor { display: flex; justify-content: center; }
+  .shell {
+    width: 100%; max-width: clamp(220px, 30vw, 500px); padding: 16px 16px 20px; border-radius: 26px;
+    background: linear-gradient(170deg, #20232b, #15171c 60%); border: 1px solid var(--line-2);
+    box-shadow: 0 30px 60px -30px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.06) inset;
+  }
+  .screen-face {
+    position: relative; display: grid; place-items: center; width: 100%; border-radius: 10px; cursor: pointer; border: 0; padding: 0;
+    background: radial-gradient(120% 120% at 30% 0%, #1d2a44 0%, #0d1220 70%); color: #b7c8ee; overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.06) inset; transition: box-shadow .2s, transform .12s var(--ease);
+    font-weight: 600; font-size: 12.5px; line-height: 1.2; font-family: inherit;
+  }
+  .screen-face.top { aspect-ratio: 16 / 9; }
+  .screen-face.bottom { aspect-ratio: 1240 / 1080; width: 64%; margin: 0 auto; }
+  .hinge { height: 14px; margin: 8px 6px; border-radius: 4px; background: repeating-linear-gradient(90deg, rgba(255,255,255,.05) 0 2px, transparent 2px 6px); }
+  .screen-face:hover { box-shadow: 0 0 0 2px var(--accent) inset, 0 0 30px -8px rgba(91,140,255,.6); }
+  .screen-face .label { display: flex; flex-direction: column; align-items: center; gap: 4px; transition: opacity .18s; }
+  .screen-face .label small { font-weight: 400; color: #7d8bab; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .screen-face .go { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(91,140,255,.16);
+    opacity: 0; transition: opacity .18s; color: #fff; }
+  .screen-face:hover .go { opacity: 1; }
+  .screen-face:hover .label { opacity: 0; }
+  .screen-face .go span { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 99px; background: rgba(11,12,15,.7); font-size: 12px; }
+
+  .actions { display: flex; flex-direction: column; gap: 24px; max-width: 460px; }
+  .actions h2 { margin: 0; font-weight: 600; font-size: 11.5px; line-height: 1; font-family: inherit; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
+  .group { display: flex; flex-direction: column; gap: 10px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .list { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--raise); }
+  .list .item { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border-top: 1px solid var(--line); }
+  .list .item:first-child { border-top: 0; }
+  .list .item .what { flex: 1; min-width: 0; }
+  .list .item .what small { display: block; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+  /* ================= text ================= */
+  .composer { flex: 1; display: flex; flex-direction: column; min-height: 220px; background: var(--raise); border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden; transition: border-color .15s; }
+  .composer:focus-within { border-color: rgba(91,140,255,.55); }
+  .composer textarea { flex: 1; border: 0; border-radius: 0; background: transparent; resize: none; padding: 16px 18px; font-size: 15px; line-height: 1.6; }
+  .composer textarea:focus { background: transparent; }
+  .composer .bar2 { display: flex; gap: 8px; align-items: center; padding: 10px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .composer .count { color: var(--faint); font-size: 12px; margin-right: 6px; font-variant-numeric: tabular-nums; }
+
+  /* ================= files ================= */
+  .files { flex: 1; display: flex; flex-direction: column; min-height: 280px; background: var(--raise); border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden; }
+  .files .tools { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 6px; border-bottom: 1px solid var(--line); }
+  .crumbs { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
+  .crumbs button { background: none; border: 0; color: var(--dim); font: inherit; font-family: inherit; padding: 6px 8px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+  .crumbs button:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  .crumbs button:last-child { color: var(--text); font-weight: 600; }
+  .crumbs .sep { color: var(--faint); }
+  .entries { flex: 1; overflow-y: auto; padding: 6px; }
+  .entry { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 9px; transition: background-color .12s; }
+  .entry:hover { background: rgba(255,255,255,.04); }
+  .entry.picked { background: var(--accent-soft); }
+  .entry svg { color: var(--faint); }
+  .entry.folder svg { color: #f2c45f; }
+  .entry .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .entry .tick { color: var(--accent-2); opacity: 0; transition: opacity .12s; }
+  .entry.picked .tick { opacity: 1; }
+  .files .foot { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .empty { height: 100%; min-height: 160px; display: grid; place-items: center; text-align: center; color: var(--faint); }
+  .empty svg { width: 34px; height: 34px; stroke-width: 1.3; margin-bottom: 8px; }
+
+  /* ================= buttons pane ================= */
+  .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+  .keys button { flex-direction: column; gap: 9px; padding: 18px 8px; border-radius: 14px; color: var(--dim); font-size: 12.5px; }
+  .keys button svg { width: 22px; height: 22px; color: var(--text); }
+  .section-gap { height: 30px; }
+  .where { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--faint); margin-left: 6px; }
+  .volume { display: flex; align-items: center; gap: 14px; padding: 12px 14px;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--raise); }
+  .volume svg { width: 20px; height: 20px; color: var(--dim); flex: none; }
+  .volume input { flex: 1; accent-color: var(--accent); height: 22px; cursor: pointer; }
+  .volume .level { width: 38px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+  /* ================= connect ================= */
+  .welcome { max-width: 720px; margin: 0 auto; width: 100%; }
+  .welcome .hero { text-align: center; padding: 26px 0 28px; }
+  .welcome .hero img { width: 64px; height: 64px; border-radius: 16px; box-shadow: 0 16px 40px -14px rgba(91,140,255,.7); }
+  .welcome .hero h1 { margin: 18px 0 6px; font: 600 26px/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -0.02em; }
+  .welcome .hero p { color: var(--dim); margin: 0 0 22px; }
+  .ways { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .way { background: var(--raise); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .way h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; display: flex; gap: 9px; align-items: center; }
+  .way h3 svg { color: var(--accent-2); }
+  .way ol { margin: 0 0 12px; padding-left: 18px; color: var(--dim); }
+  .way ol li + li { margin-top: 5px; }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+
+  /* ================= toast & drop ================= */
+  #toast {
+    position: fixed; left: calc(50% + 116px); bottom: 22px; z-index: 9; max-width: min(640px, calc(100% - 300px));
+    display: flex; align-items: center; gap: 10px; padding: 11px 16px; border-radius: 13px;
+    background: rgba(30,33,40,.86); border: 1px solid rgba(255,255,255,.09);
+    backdrop-filter: blur(22px) saturate(160%); box-shadow: 0 18px 40px -12px rgba(0,0,0,.75);
+    transform: translate(-50%, 160%); opacity: 0; transition: transform .42s var(--ease), opacity .3s ease;
+  }
+  #toast.show { transform: translate(-50%, 0); opacity: 1; }
+  body.moving #toast { bottom: 140px; }
+  body.moving .pane { padding-bottom: 150px; }
+  .pane { transition: opacity .22s ease, transform .3s var(--ease), padding-bottom .35s var(--ease); }
+  #toast .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  #toast.good .mark { background: var(--good); } #toast.bad .mark { background: var(--bad); }
+  #toast.busy .mark { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  #drop { position: fixed; inset: 12px 12px 12px 244px; z-index: 8; border-radius: 18px; border: 2px dashed var(--accent);
+    background: rgba(91,140,255,.09); backdrop-filter: blur(6px); display: grid; place-items: center;
+    font: 600 18px/1.2 "Segoe UI Variable Display", system-ui; color: #d3e0ff; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  #drop.show { opacity: 1; }
+  .mini-dot { display: none; }
+
+  /* ================= transfer progress ================= */
+  #xfer {
+    position: fixed; left: calc(50% + 116px); bottom: 22px; z-index: 9; width: min(560px, calc(100% - 300px));
+    padding: 14px 16px 13px; border-radius: 16px;
+    background: rgba(28,31,38,.9); border: 1px solid rgba(255,255,255,.09);
+    backdrop-filter: blur(22px) saturate(160%); box-shadow: 0 22px 50px -16px rgba(0,0,0,.8);
+    transform: translate(-50%, 150%); opacity: 0; transition: transform .45s var(--ease), opacity .3s ease;
+  }
+  #xfer.show { transform: translate(-50%, 0); opacity: 1; }
+  #xfer .line1 { display: flex; align-items: center; gap: 12px; }
+  #xfer .badge { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none;
+    background: var(--accent-soft); color: var(--accent-2); }
+  #xfer .badge svg { width: 17px; height: 17px; stroke-width: 2; }
+  #xfer.pull .badge svg { transform: rotate(180deg); }
+  #xfer .who { flex: 1; min-width: 0; }
+  #xfer .file { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #xfer .where { color: var(--dim); font-size: 12px; }
+  #xfer .pct { font: 600 20px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  #xfer .pct small { font-size: 12px; color: var(--dim); font-weight: 500; margin-left: 1px; }
+  #xfer .track { position: relative; height: 6px; margin: 12px 0 9px; border-radius: 6px; background: rgba(255,255,255,.08); overflow: hidden; }
+  #xfer .fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 6px; overflow: hidden;
+    background: linear-gradient(90deg, #4a7bff, #7aa2ff); transition: width .5s linear; }
+  #xfer .fill::after { content: ""; position: absolute; inset: 0; animation: sheen 1.6s linear infinite;
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,.35), transparent); transform: translateX(-100%); }
+  @keyframes sheen { to { transform: translateX(100%); } }
+  #xfer.finished .fill { background: var(--good); }
+  #xfer.finished .fill::after { display: none; }
+  #xfer .line3 { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #xfer .line3 b { color: var(--text); font-weight: 600; }
+  #xfer .stop { padding: 7px 11px; font-size: 12px; }
+  nav button .pctTag { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+
+  /* ================= smaller windows ================= */
+  .pane { container-type: inline-size; }
+  @container (max-width: 540px) {
+    .stage { grid-template-columns: 1fr; gap: 26px; align-items: start; }
+    .thor .shell { max-width: 300px; }
+    .actions { max-width: none; }
+  }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 68px 1fr; }
+    aside { padding: 16px 10px; align-items: center; }
+    .brand b, .device, nav button span, #disconnectBtn .label { display: none; }
+    .brand { padding: 0; }
+    nav button { justify-content: center; padding: 11px; }
+    .side-foot { flex-direction: column; }
+    .mini-dot { display: block; }
+    #toast { left: calc(50% + 34px); max-width: calc(100% - 110px); }
+    #xfer { left: calc(50% + 34px); width: calc(100% - 110px); }
+    nav button .pctTag { display: none; }
+    #drop { left: 80px; }
+    .pane { padding: 24px 22px 90px; }
+    .ways { grid-template-columns: 1fr; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition-duration: .01ms !important; }
+    .pane { transform: none; }
+  }
+</style>
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-screens" viewBox="0 0 24 24"><rect x="4" y="2.5" width="16" height="9" rx="1.8"/><rect x="6" y="13.5" width="12" height="8" rx="1.8"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+  <symbol id="i-buttons" viewBox="0 0 24 24"><circle cx="8" cy="8" r="2.6"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/><circle cx="16" cy="16" r="2.6"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1V4.5a1.5 1.5 0 0 1 3 0V11m0-4.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-.5a6 6 0 0 1-5-2.7L3.6 14.7a1.5 1.5 0 0 1 2.5-1.7L9 16"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+  <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12h13M12 6l6 6-6 6"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-key" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 9.5V20h14V9.5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M10 6l-6 6 6 6M4 12h16"/></symbol>
+  <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-vdown" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4zM16 12h5"/></symbol>
+  <symbol id="i-vup" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4zM16 12h5M18.5 9.5v5"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v4.5h-4.5"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5L12 12l8.5-4.5M12 12v9"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8L12 3.5 16.5 8M5 12.5v6A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12a8 8 0 0 1 14.3-4.9M18.5 3v4.2h-4.2M5.5 21v-4.2h4.2"/></symbol>
+  <symbol id="i-unlink" viewBox="0 0 24 24"><path d="M9 15l-2 2a3 3 0 0 1-4.2-4.2l2.5-2.5M15 9l2-2a3 3 0 0 1 4.2 4.2l-2.5 2.5M4 4l16 16"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.6 16a5 5 0 0 1 6.8 0"/><circle cx="12" cy="19.3" r=".9" fill="currentColor"/></symbol>
+  <symbol id="i-cable" viewBox="0 0 24 24"><path d="M8 3v4M16 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3 18.5V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7.5A1.5 1.5 0 0 1 20 9v1.5M3 18.5l2.6-7A1.5 1.5 0 0 1 7 10.5h14l-2.7 8a1.5 1.5 0 0 1-1.4 1H4.5A1.5 1.5 0 0 1 3 18.5z"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- ============ sidebar ============ -->
+  <aside>
+    <div class="brand"><img src="thor_hub.png" alt=""><b>Thor Hub</b></div>
+    <div class="dot mini-dot" id="miniDot" title="Not connected"></div>
+
+    <div class="device">
+      <div class="top"><span class="dot" id="dot"></span><span class="name" id="name">AYN Thor</span></div>
+      <div class="state" id="stateText">Not connected</div>
+      <div id="meters" class="off">
+        <div class="meter"><div class="row"><span>Battery</span><span id="batText">–</span></div><div class="bar"><i id="batBar" style="width:0"></i></div></div>
+        <div class="meter"><div class="row"><span>Free space</span><span id="freeText">–</span></div></div>
+        <div class="ip" id="ipText"></div>
+      </div>
+    </div>
+
+    <nav id="nav">
+      <button data-pane="screens" title="Screens"><svg><use href="#i-screens"/></svg><span>Screens</span></button>
+      <button data-pane="text" title="Text"><svg><use href="#i-text"/></svg><span>Text</span></button>
+      <button data-pane="files" title="Files"><svg><use href="#i-folder"/></svg><span>Files</span><span class="pctTag" id="filesPct"></span></button>
+      <button data-pane="buttons" title="Buttons &amp; apps"><svg><use href="#i-buttons"/></svg><span>Buttons &amp; apps</span></button>
+    </nav>
+
+    <div class="grow"></div>
+    <div class="side-foot">
+      <button class="btn quiet icon" onclick="refresh()" title="Refresh"><svg><use href="#i-refresh"/></svg></button>
+      <button class="btn quiet off" id="disconnectBtn" onclick="call('disconnect').then(show)" title="Disconnect"><svg><use href="#i-unlink"/></svg><span class="label">Disconnect</span></button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- ============ connect ============ -->
+    <section class="pane" id="pane-setup">
+      <div class="welcome">
+        <div class="hero">
+          <img src="thor_hub.png" alt="">
+          <h1>Connect your Thor</h1>
+          <p>Keep the Thor and this PC on the same Wi-Fi. After the first time, it connects by itself.</p>
+          <button class="btn primary big" id="connectBtn" onclick="connect()"><svg><use href="#i-wifi"/></svg>Connect</button>
+        </div>
+        <div class="ways">
+          <div class="way">
+            <h3><svg><use href="#i-cable"/></svg>With the cable, once</h3>
+            <ol>
+              <li>Plug the Thor into this PC with USB debugging on, or run Set up Thor (cable).bat.</li>
+              <li>Press <b>Connect</b>. When it says so, unplug it.</li>
+            </ol>
+          </div>
+          <div class="way">
+            <h3><svg><use href="#i-wifi"/></svg>No cable: Wireless debugging</h3>
+            <ol>
+              <li>On the Thor: Developer options › <b>Wireless debugging</b> › <b>Pair device with pairing code</b>.</li>
+              <li>Type what it shows:</li>
+            </ol>
+            <div class="row">
+              <input type="text" id="pairAddress" placeholder="192.168.1.23:37123" style="flex:1; min-width:150px">
+              <input type="text" id="pairCode" placeholder="Code" maxlength="6" style="width:82px">
+              <button class="btn" onclick="pair()">Pair</button>
+            </div>
+          </div>
+        </div>
+        <div class="row" style="justify-content:center; margin-top:18px">
+          <span class="muted">Or an address</span>
+          <input type="text" id="address" placeholder="192.168.1.23:5555" style="width:180px">
+          <button class="btn" onclick="connectTo()">Connect</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ screens ============ -->
+    <section class="pane" id="pane-screens">
+      <div class="pane-in">
+        <div class="head"><div><h1>Screens</h1><p>Play the Thor from this PC, or show it on stream.</p></div></div>
+        <div class="stage">
+          <div class="thor">
+            <div class="shell">
+              <button class="screen-face top" id="faceTop" onclick="screen(0)">
+                <span class="label">Top screen<small id="sizeTop">1920×1080</small></span>
+                <span class="go"><span><svg><use href="#i-open"/></svg>Open top screen</span></span>
+              </button>
+              <div class="hinge" id="hinge"></div>
+              <button class="screen-face bottom" id="faceBottom" onclick="screen(1)">
+                <span class="label">Bottom screen<small id="sizeBottom">1240×1080</small></span>
+                <span class="go"><span><svg><use href="#i-open"/></svg>Open bottom</span></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="actions">
+            <div class="group">
+              <h2>Both screens</h2>
+              <p class="muted" style="margin:0">One window, top over bottom like the Thor. Add it to OBS as one Window Capture to stream both.</p>
+              <div class="row"><button class="btn primary big" id="bothBtn" onclick="bothScreens()"><svg><use href="#i-screens"/></svg>Open both screens</button></div>
+            </div>
+
+            <div class="group">
+              <h2>Mode</h2>
+              <div class="row">
+                <div class="segmented" id="mode">
+                  <span class="thumb"></span>
+                  <button data-mode="control" class="here"><svg><use href="#i-hand"/></svg>Control</button>
+                  <button data-mode="watch"><svg><use href="#i-eye"/></svg>Watch only</button>
+                </div>
+                <label class="switch"><input type="checkbox" id="sound" checked><span></span>Sound on PC</label>
+              </div>
+              <p class="muted small" style="margin:10px 0 0">Changes to sound apply to the next screen you open.</p>
+            </div>
+
+            <div class="group">
+              <h2>Volume <span class="where" id="volumeWhere"></span></h2>
+              <div class="volume">
+                <svg><use href="#i-vdown"/></svg>
+                <input type="range" id="volume" min="0" max="15" value="0" oninput="volumeMoved(this.value)">
+                <svg><use href="#i-vup"/></svg>
+                <span class="level" id="volumeText">–</span>
+              </div>
+            </div>
+
+            <div class="group">
+              <h2>Capture</h2>
+              <div class="list" id="captureList"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ text ============ -->
+    <section class="pane" id="pane-text">
+      <div class="pane-in">
+        <div class="head"><div><h1>Text</h1><p>Copy it here, then long-press a text box on the Thor and choose Paste. Japanese works.</p></div></div>
+        <div class="composer">
+          <textarea id="clipText" placeholder="Type or paste text…"></textarea>
+          <div class="bar2">
+            <button class="btn primary" onclick="copyText()"><svg><use href="#i-send"/></svg>Copy to Thor <kbd>Ctrl ↵</kbd></button>
+            <button class="btn" onclick="sendPcClipboard()" title="Sends whatever you last copied on this PC"><svg><use href="#i-pc"/></svg>Send PC clipboard</button>
+            <button class="btn quiet" onclick="typeText()" title="Types it into the open text box on the Thor. Plain English text only."><svg><use href="#i-key"/></svg>Type it</button>
+            <span class="grow"></span><span class="count" id="count"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ files ============ -->
+    <section class="pane" id="pane-files">
+      <div class="pane-in">
+        <div class="head">
+          <div class="grow"><h1>Files</h1><p>Drag files from Explorer onto this window to send them to the open folder.</p></div>
+          <div class="row">
+            <button class="btn primary" onclick="send(false)"><svg><use href="#i-up"/></svg>Send files</button>
+            <button class="btn" onclick="send(true)">Send folder</button>
+          </div>
+        </div>
+        <div class="files">
+          <div class="tools">
+            <div class="crumbs" id="crumbs"></div>
+            <button class="btn quiet icon" onclick="newFolder()" title="New folder"><svg><use href="#i-plus"/></svg></button>
+          </div>
+          <div class="entries" id="list"></div>
+          <div class="foot">
+            <span class="muted small" id="pickedText">Click to pick · double-click a folder to open it</span>
+            <span class="grow"></span>
+            <button class="btn quiet" onclick="call('open_from_thor')"><svg><use href="#i-folder-open"/></svg>Open “From Thor”</button>
+            <button class="btn" id="getBtn" onclick="getPicked()" disabled><svg><use href="#i-down"/></svg>Copy to PC</button>
+            <button class="btn primary" id="shareBtn" onclick="sharePicked()" disabled title="Copies them to this PC, ready to paste into Discord, an email or a folder with Ctrl+V"><svg><use href="#i-share"/></svg>Share</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ buttons ============ -->
+    <section class="pane" id="pane-buttons">
+      <div class="pane-in">
+        <div class="head"><div><h1>Buttons &amp; apps</h1><p>Press the Thor's buttons, and install apps, from here.</p></div></div>
+        <div class="keys">
+          <button class="btn" onclick="key('wake')"><svg><use href="#i-sun"/></svg>Wake</button>
+          <button class="btn" onclick="key('lock')"><svg><use href="#i-lock"/></svg>Lock</button>
+          <button class="btn" onclick="key('home')"><svg><use href="#i-home"/></svg>Home</button>
+          <button class="btn" onclick="key('back')"><svg><use href="#i-back"/></svg>Back</button>
+          <button class="btn" onclick="key('apps')"><svg><use href="#i-apps"/></svg>Recent apps</button>
+          <button class="btn" onclick="key('voldown')"><svg><use href="#i-vdown"/></svg>Volume −</button>
+          <button class="btn" onclick="key('volup')"><svg><use href="#i-vup"/></svg>Volume +</button>
+          <button class="btn" onclick="if (confirm('Restart the Thor?')) call('restart').then(done)"><svg><use href="#i-restart"/></svg>Restart</button>
+        </div>
+        <div class="section-gap"></div>
+        <div class="list">
+          <div class="item">
+            <div class="what">Install an app<small>Any .apk file from this PC</small></div>
+            <button class="btn" onclick="busy('Choose apps to install…'); call('install').then(done)"><svg><use href="#i-box"/></svg>Choose…</button>
+          </div>
+          <div class="item">
+            <div class="what">Thor Hub helper<small>Lets Copy to Thor handle any language, and keeps Wireless debugging on after a restart</small></div>
+            <button class="btn" onclick="busy('Installing…'); call('install_helper').then(done)"><svg><use href="#i-restart"/></svg>Install or update</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="drop">Drop to send to the Thor</div>
+<div id="xfer" role="status" aria-live="polite">
+  <div class="line1">
+    <div class="badge"><svg><use href="#i-up"/></svg></div>
+    <div class="who"><div class="file" id="xferFile"></div><div class="where" id="xferWhere"></div></div>
+    <div class="pct" id="xferPct">0<small>%</small></div>
+    <button class="btn quiet stop" id="xferStop" onclick="stopTransfer()">Cancel</button>
+  </div>
+  <div class="track"><div class="fill" id="xferFill"></div></div>
+  <div class="line3"><span id="xferAmount"></span><span id="xferTime"></span></div>
+</div>
+<div id="toast"><span class="mark"></span><span id="toastText"></span></div>
+
+<script>
+const HOME = "/sdcard";
+let folder = HOME + "/Download", picked = new Set(), state = {}, toastTimer, mode = "control", screens = [[0, "1920x1080"], [4, "1240x1080"]];
+const $ = id => document.getElementById(id);
+const icon = name => `<svg><use href="#i-${name}"/></svg>`;
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const nice = size => (size || "").replace("x", "×");
+const remember = (k, v) => { try { v === undefined ? null : localStorage.setItem(k, v); return localStorage.getItem(k); } catch (e) { return null; } };
+
+function call(name, ...args) {
+  if (!window.pywebview) return Promise.resolve({ ok: false, message: "Still starting…" });
+  return window.pywebview.api[name](...args).catch(e => ({ ok: false, message: String(e) }));
+}
+function tell(text, kind) {
+  const t = $("toast");
+  clearTimeout(toastTimer);
+  if (!text) { t.classList.remove("show"); return; }
+  $("toastText").textContent = text;
+  t.className = "show " + (kind || "");
+  if (kind !== "busy") toastTimer = setTimeout(() => t.classList.remove("show"), kind === "bad" ? 9000 : 4500);
+}
+const busy = text => tell(text, "busy");
+function done(r, reload) { if (r && r.message !== undefined) tell(r.message, r.ok ? "good" : "bad"); if (reload) openFolder(folder); }
+function currentFolder() { return folder; }
+
+// ---------- panes ----------
+function go(name) {
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("here", p.id === "pane-" + name));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("here", b.dataset.pane === name));
+  if (name !== "setup") remember("pane", name);
+  if (name === "files" && state.connected) openFolder(folder);
+  if (name === "screens") requestAnimationFrame(() => setMode(mode));
+  if (name === "text") setTimeout(() => $("clipText").focus(), 60);
+  if (name === "screens" && state.connected) readVolume();
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.pane));
+
+// ---------- the Thor's state ----------
+function drawHeader(s) {
+  const on = !!s.connected;
+  $("dot").classList.toggle("on", on); $("miniDot").classList.toggle("on", on);
+  $("miniDot").title = on ? "Connected" : "Not connected";
+  $("name").textContent = on ? s.name : "AYN Thor";
+  $("stateText").textContent = on ? "Connected over Wi-Fi" : "Not connected";
+  $("meters").classList.toggle("off", !on);
+  if (on) {
+    $("batText").textContent = s.battery != null ? `${s.battery}%${s.charging ? " · charging" : ""}` : "–";
+    $("batBar").style.width = (s.battery || 0) + "%";
+    $("batBar").style.background = s.battery < 20 ? "var(--bad)" : "var(--good)";
+    $("freeText").textContent = s.free || "–";
+    $("ipText").textContent = s.address || "";
+  }
+}
+
+function show(s) {
+  state = s;
+  drawHeader(s);
+  document.querySelectorAll("nav button").forEach(b => b.disabled = !s.connected);
+  $("disconnectBtn").classList.toggle("off", !s.connected);
+  $("connectBtn").innerHTML = icon("wifi") + "Connect";
+  if (s.saved && !$("address").value) $("address").value = s.saved;
+  if (s.message) tell(s.message, s.connected ? "good" : "bad");
+  if (s.scrcpy === false) tell("scrcpy isn't installed, so screens won't open. Run: winget install Genymobile.scrcpy", "bad");
+  if (s.connected) {
+    drawScreens(s.displays || screens);
+    go(remember("pane") || "screens");
+  } else {
+    go("setup");
+  }
+}
+
+function drawScreens(list) {
+  screens = list;
+  const two = list.length > 1;
+  $("sizeTop").textContent = nice(list[0] && list[0][1]);
+  $("sizeBottom").textContent = two ? nice(list[1][1]) : "";
+  $("faceBottom").classList.toggle("off", !two);
+  $("hinge").classList.toggle("off", !two);
+  $("bothBtn").disabled = !two;
+  $("captureList").innerHTML = list.slice(0, 2).map(([id, size], i) => `
+    <div class="item">
+      <div class="what">${i ? "Bottom screen" : "Top screen"}<small>${nice(size)}</small></div>
+      <button class="btn quiet icon" title="Screenshot" onclick="busy('Taking a screenshot…'); call('screenshot', ${id}).then(done)">${icon("cam")}</button>
+      <button class="btn quiet icon" title="Record (close the window to stop)" onclick="call('record', ${id}, $('sound').checked).then(done)">${icon("rec")}</button>
+    </div>`).join("");
+}
+
+// ---------- screens ----------
+function setMode(m) {
+  mode = m;
+  const seg = $("mode"), btn = seg.querySelector(`[data-mode="${m}"]`), thumb = seg.querySelector(".thumb");
+  seg.querySelectorAll("button").forEach(b => b.classList.toggle("here", b === btn));
+  thumb.style.left = btn.offsetLeft + "px"; thumb.style.width = btn.offsetWidth + "px";
+}
+$("mode").querySelectorAll("button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+window.addEventListener("resize", () => setMode(mode));
+
+function screen(i) {
+  const s = screens[i]; if (!s) return;
+  busy(`Opening the ${i ? "bottom" : "top"} screen…`);
+  call("screen", s[0], mode === "control", $("sound").checked).then(r => { done(r); setTimeout(readVolume, 1500); });
+}
+function bothScreens() { busy("Opening both screens…"); call("both", mode === "control", $("sound").checked).then(r => { done(r); setTimeout(readVolume, 1500); }); }
+function key(name) { call("key", name).then(r => { if (!r.ok) done(r); if (name.startsWith("vol")) readVolume(); }); }
+
+// ---------- volume ----------
+let volumeTimer, volumeDragged = 0, volumeWhere = "thor";
+function drawVolume(v) {
+  if (!v || Date.now() - volumeDragged < 3000) return;  // don't jump back while it's being moved
+  volumeWhere = v.where;
+  $("volumeWhere").textContent = v.where === "pc" ? "· on this PC (the Thor's speakers are off while a screen plays sound here)" : "· on the Thor";
+  $("volume").max = v.most; $("volume").value = v.level;
+  $("volumeText").textContent = Math.round(v.level / v.most * 100) + "%";
+}
+function readVolume() { setTimeout(() => call("volume").then(r => r.ok && drawVolume(r.volume)), 250); }
+function volumeMoved(level) {
+  volumeDragged = Date.now();
+  $("volumeText").textContent = Math.round(level / $("volume").max * 100) + "%";
+  clearTimeout(volumeTimer);
+  volumeTimer = setTimeout(() => call("set_volume", +level, volumeWhere).then(r => { if (!r.ok) done(r); }), 60);
+}
+
+// ---------- connecting ----------
+async function refresh() { busy("Checking the Thor…"); show(await call("status")); }
+async function connect() { $("connectBtn").innerHTML = '<span class="spin"></span>Looking for the Thor…'; busy("Connecting…"); show(await call("connect")); started = true; }
+async function connectTo() { busy("Connecting…"); show(await call("connect_to", $("address").value)); }
+async function pair() { busy("Pairing…"); show(await call("pair", $("pairAddress").value, $("pairCode").value)); }
+
+// ---------- text ----------
+async function copyText() {
+  const text = $("clipText").value;
+  if (!text) return tell("Type or paste some text first.", "bad");
+  busy("Copying…"); done(await call("copy_text", text));
+}
+async function sendPcClipboard() {
+  const text = await call("pc_clipboard");
+  if (!text) return tell("The PC's clipboard has no text in it.", "bad");
+  $("clipText").value = text; countText();
+  busy("Copying…"); done(await call("copy_text", text));
+}
+async function typeText() {
+  const text = $("clipText").value;
+  if (!text) return tell("Type or paste some text first.", "bad");
+  busy("Typing on the Thor…"); done(await call("type_text", text));
+}
+function countText() { const n = $("clipText").value.length; $("count").textContent = n ? `${n} character${n === 1 ? "" : "s"}` : ""; }
+$("clipText").addEventListener("input", countText);
+$("clipText").addEventListener("keydown", e => { if (e.key === "Enter" && e.ctrlKey) { e.preventDefault(); copyText(); } });
+
+// ---------- files ----------
+async function openFolder(path) {
+  const r = await call("folder", path);
+  if (!r.ok) return done(r);
+  folder = path; picked.clear(); pickedChanged();
+  const parts = path.split("/").filter(Boolean).slice(1);
+  const crumbs = [`<button data-to="${HOME}">Thor</button>`];
+  parts.forEach((p, i) => crumbs.push(`<span class="sep">›</span><button data-to="${esc(HOME + "/" + parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`));
+  $("crumbs").innerHTML = crumbs.join("");
+  $("crumbs").querySelectorAll("button").forEach(b => b.onclick = () => openFolder(b.dataset.to));
+  const list = $("list");
+  list.innerHTML = r.items.length ? "" : `<div class="empty"><div>${icon("folder")}<div>Empty folder</div><div class="small">Drop files here to send them</div></div></div>`;
+  for (const item of r.items) {
+    const row = document.createElement("div");
+    row.className = "entry" + (item.folder ? " folder" : "");
+    row.innerHTML = `${icon(item.folder ? "folder" : "file")}<span class="nm">${esc(item.name)}</span><span class="tick">${icon("check")}</span>`;
+    const full = path.replace(/\/$/, "") + "/" + item.name;
+    row.onclick = () => { picked.has(full) ? picked.delete(full) : picked.add(full); row.classList.toggle("picked"); pickedChanged(); };
+    if (item.folder) row.ondblclick = () => openFolder(full);
+    list.appendChild(row);
+  }
+}
+function pickedChanged() {
+  $("getBtn").disabled = !picked.size;
+  $("shareBtn").disabled = !picked.size;
+  $("pickedText").textContent = picked.size ? `${picked.size} picked` : "Click to pick · double-click a folder to open it";
+}
+async function send(folders) { done(await call("send", folder, folders), true); }
+async function getPicked() { done(await call("pull", [...picked])); }
+async function sharePicked() { done(await call("share", [...picked])); }
+async function newFolder() {
+  const name = prompt("New folder name:");
+  if (!name || /[\/\\]/.test(name)) return;
+  done(await call("make_folder", folder + "/" + name), true);
+}
+
+// Files dragged in from Explorer: Python does the copying (only it gets the real paths).
+let dragDepth = 0;
+const isFiles = e => [...(e.dataTransfer?.types || [])].includes("Files");
+document.addEventListener("dragenter", e => { if (!isFiles(e)) return; e.preventDefault(); if (state.connected) { dragDepth++; $("drop").classList.add("show"); } });
+document.addEventListener("dragleave", e => { if (!isFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; $("drop").classList.remove("show"); } });
+document.addEventListener("dragover", e => { if (isFiles(e)) e.preventDefault(); });
+document.addEventListener("drop", e => { if (!isFiles(e)) return; e.preventDefault(); dragDepth = 0; $("drop").classList.remove("show"); if (state.connected) go("files"); });
+
+// ---------- live transfer progress (Python calls progress() about twice a second) ----------
+const bytes = n => {
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i < 2 ? n.toFixed(0) : n >= 100 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
+};
+function timeLeft(s) {
+  if (!isFinite(s) || s < 0) return "working it out…";
+  if (s < 10) return "a few seconds left";
+  if (s < 60) return `${Math.round(s / 5) * 5} s left`;
+  if (s < 3600) { const m = Math.round(s / 60); return `about ${m} min left`; }
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return `about ${h} h ${m} min left`;
+}
+let xfer = null;
+function progress(p) {
+  const card = $("xfer");
+  if (!p) {
+    if (xfer) { card.classList.add("finished"); $("xferStop").classList.add("off"); }
+    setTimeout(() => { card.classList.remove("show"); document.body.classList.remove("moving"); $("filesPct").textContent = ""; }, xfer ? 700 : 0);
+    xfer = null;
+    return;
+  }
+  const now = performance.now();
+  if (!xfer) {
+    xfer = { samples: [], start: now, speed: 0 };
+    card.className = "show" + (p.verb === "Copying" ? " pull" : "");
+    document.body.classList.add("moving");
+    $("xferStop").classList.remove("off"); $("xferStop").disabled = false; $("xferStop").textContent = "Cancel";
+  }
+  // Speed over the last ~6 seconds, so it's steady but still follows real changes.
+  xfer.samples.push([now, p.done]);
+  while (xfer.samples.length > 2 && now - xfer.samples[0][0] > 6000) xfer.samples.shift();
+  const [t0, d0] = xfer.samples[0];
+  if (now - t0 > 800) {
+    const speed = (p.done - d0) / ((now - t0) / 1000);
+    xfer.speed = xfer.speed ? xfer.speed * 0.6 + speed * 0.4 : speed;
+  }
+  const frac = p.total ? Math.min(1, p.done / p.total) : 0;
+  $("xferFill").style.width = (frac * 100).toFixed(2) + "%";
+  $("xferPct").innerHTML = `${Math.floor(frac * 100)}<small>%</small>`;
+  $("filesPct").textContent = Math.floor(frac * 100) + "%";
+  $("xferFile").textContent = p.name;
+  $("xferFile").title = p.name;
+  const what = p.verb === "Copying" ? "Copying to this PC" : `Sending to ${p.place}`;
+  $("xferWhere").textContent = p.count > 1 ? `${what} · file ${p.index} of ${p.count}` : what;
+  $("xferAmount").innerHTML = `<b>${bytes(p.done)}</b> of ${bytes(p.total)} · ${bytes(Math.max(0, p.total - p.done))} to go`;
+  $("xferTime").textContent = xfer.speed > 0
+    ? `${bytes(xfer.speed)}/s · ${timeLeft((p.total - p.done) / xfer.speed)}`
+    : "Starting…";
+}
+function stopTransfer() {
+  $("xferStop").disabled = true; $("xferStop").textContent = "Stopping…";
+  call("cancel_transfer");
+}
+
+// ---------- keeping up with the Thor ----------
+let misses = 0, started = false;
+async function pulse() {
+  if (!started || document.hidden || !window.pywebview) return;
+  const p = await call("pulse");
+  if (!p || p.skip) return;
+  if (p.connected) {
+    misses = 0;
+    if (!state.connected || p.fresh) { show(Object.assign(await call("status"), { message: p.message })); return; }
+    Object.assign(state, p);
+    drawHeader(state);
+    drawVolume(p.volume);
+  } else if (state.connected && ++misses >= 2) {
+    show(Object.assign(await call("status"), { message: p.message }));
+  }
+}
+setInterval(pulse, 6000);
+
+go("setup");
+window.addEventListener("pywebviewready", connect);
+</script>
+</body>
+</html>

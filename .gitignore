@@ -1,0 +1,5 @@
+# Made by Thor Hub.exe on each PC
+.venv/
+__pycache__/
+# The address your Thor was last reached at
+user-data/

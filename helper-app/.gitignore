@@ -1,0 +1,9 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+ThorHubHelper.json
+# Your signing key stays on your PC: back it up, or the device won't accept updates signed with a new one.
+*.keystore
+keystore.properties

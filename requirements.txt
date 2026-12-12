@@ -1,0 +1,4 @@
+# The window (WebView2, which Windows 10 and 11 already have).
+pywebview
+# The volume slider: sets the Thor window's volume on the PC.
+pycaw

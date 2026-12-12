@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Signed with your own key when keystore.properties is here (kept out of git), so updates install over the last
+// version. Without it, the build uses Android's debug key, which is fine for your own device.
+def keystoreFile = rootProject.file('keystore.properties')
+def keystore = new Properties()
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystore.load(it) }
+
+android {
+    namespace 'app.thorhub.helper'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.thorhub.helper'
+        minSdk 29
+        targetSdk 33
+        // Minutes since 2026, so every build is newer than the last and the hub knows to update the device.
+        versionCode((int) ((System.currentTimeMillis() - java.time.LocalDate.of(2026, 1, 1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()) / 60000))
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        own {
+            if (keystore['storeFile']) {
+                storeFile rootProject.file(keystore['storeFile'])
+                storePassword keystore['storePassword']
+                keyAlias keystore['keyAlias']
+                keyPassword keystore['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig keystore['storeFile'] ? signingConfigs.own : signingConfigs.debug
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
