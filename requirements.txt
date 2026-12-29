@@ -2,3 +2,6 @@
 pywebview
 # The volume slider: sets the Thor window's volume on the PC.
 pycaw
+# The low-delay sound player.
+numpy
+comtypes

@@ -5,6 +5,7 @@ installing apps, wake and lock. Everything goes through adb over Wi-Fi (thor_lin
 """
 import json
 import os
+import posixpath
 import subprocess
 import threading
 import time
@@ -13,6 +14,7 @@ from pathlib import Path
 import webview
 
 import thor_link as link
+import thor_player
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROM_THOR = Path.home() / "Downloads" / "From Thor"
@@ -21,28 +23,37 @@ FROM_THOR = Path.home() / "Downloads" / "From Thor"
 class Hub:
     def __init__(self):
         self._window = None
+        self.player = thor_player.Player(TITLE, on_stop=self._player_stopped)
         self.serial = None
         self._busy = threading.Lock()
         self._pulse = threading.Lock()
+        self._linking = threading.Lock()  # one reconnect at a time: two would hang up on each other
         self._left = False  # Disconnect was pressed: don't reconnect by itself until Connect is
         self._cancel = False  # Cancel was pressed on a file transfer
+        self._known = False  # the Thor was connected since the hub opened: keep looking for it
 
     # ---- talking back to the page ----
+    def _player_stopped(self, reason):
+        if self._window:
+            self._window.evaluate_js(f"void playStopped({json.dumps(reason)})")
+
     def tell(self, text, kind="info"):
         if self._window:
             self._window.evaluate_js(f"tell({json.dumps(text)}, {json.dumps(kind)})")
 
     def need(self):
         """The Thor's serial, reconnecting if Wi-Fi dropped."""
-        if self.serial and any(d["serial"] == self.serial and d["state"] == "device" for d in link.devices()):
+        with self._linking:
+            if self.serial and any(d["serial"] == self.serial and d["state"] == "device" for d in link.devices()):
+                return self.serial
+            self.serial, _ = link.connect(switch=True)
             return self.serial
-        self.serial, _ = link.connect()
-        return self.serial
 
     # ---- connecting ----
     def connect(self):
         self._left = False
-        self.serial, message = link.connect(say=lambda text: self.tell(text))
+        with self._linking:
+            self.serial, message = link.connect(say=lambda text: self.tell(text), switch=True)
         if self.serial:
             message = link.update_if_newer(self.serial, say=lambda text: self.tell(text, "busy")) or message
         return self.status(message)
@@ -75,16 +86,18 @@ class Hub:
             alive = self.serial and any(d["serial"] == self.serial and d["state"] == "device" for d in link.devices())
             message = ""
             if not alive:
-                was = bool(self.serial)
+                was = self._known = bool(self.serial) or self._known
                 self.serial = None
                 if not self._left and (was or link.load_saved().get("address")):
-                    self.serial = link.connected_wireless() or link.connect()[0]
+                    self.need()
                 if not self.serial:
                     return {"connected": False, "message": "Lost the Thor. Looking for it…" if was else ""}
                 message = "Reconnected to the Thor." if was else "Found the Thor."
+            self._known = True
             result = {"connected": True, "message": message, "fresh": bool(message)}
             result.update(link.info(self.serial))
             result["volume"] = self.loudness(self.serial)
+            result["sound"] = self.player.sound_playing()
             return result
         except Exception as e:  # a hiccup in adb mustn't stop the checks
             return {"skip": True, "error": str(e)}
@@ -102,54 +115,76 @@ class Hub:
         return result
 
     # ---- screens ----
-    def screen(self, display, control, sound):
+    def play(self, which, sound, displays=None):
+        """Plays the Thor's top, bottom or both screens inside this window (thor_player.py)."""
         serial = self.need()
         if not serial:
             return {"ok": False, "message": "The Thor isn't connected."}
-        name = "top" if int(display) == 0 else "bottom"
-        title = f"AYN Thor {name} screen" + ("" if control else " (watching)")
-        worked, message = link.show_screen(serial, int(display), bool(control), bool(sound), title)
+        displays = [tuple(d) for d in displays] if displays else link.displays(serial)
+        worked, message = self.player.play(serial, which, displays, bool(sound))
+        if not worked and sound:
+            self.player.start_sound(serial)  # don't leave the sound switched off by the attempt
+        return {"ok": worked, "message": message, "playing": self.player.playing()}
+
+    def full_screen(self):
+        self._window.toggle_fullscreen()
+        return {"ok": True}
+
+    def place(self, rects, page_width, visible):
+        """The page says where its drawn screens are; the real ones are kept lying over them."""
+        self.player.place(rects, float(page_width), bool(visible))
+        return True
+
+    def stop(self, sound):
+        """Stops the screens. With "Sound on PC" on, the sound carries on here by itself."""
+        self.player.stop()
+        if sound and self.serial:
+            self.player.start_sound(self.serial)
+        return {"ok": True, "message": "Stopped.", "playing": []}
+
+    def sound_pc(self, on):
+        """The "Sound on PC" switch. On: the Thor's sound plays on this PC now, with the screens if they're playing,
+        else by itself with no window. Off: back on the Thor straight away."""
+        if not on:
+            self.player.stop_sound()
+            return {"ok": True, "message": "The sound is back on the Thor."}
+        serial = self.need()
+        if not serial:
+            return {"ok": False, "message": "The Thor isn't connected."}
+        if self.player.sound_playing():
+            return {"ok": True, "message": "The sound is already playing on this PC."}
+        worked, message = self.player.start_sound(serial)
         return {"ok": worked, "message": message}
 
-    def both(self, control, sound):
-        """Both screens in one "AYN Thor" window (thor_both.py), so OBS can stream them with one Window Capture."""
-        serial = self.need()
-        if not serial:
-            return {"ok": False, "message": "The Thor isn't connected."}
-        import ctypes
-        open_one = ctypes.windll.user32.FindWindowW(None, "AYN Thor")
-        if open_one:
-            ctypes.windll.user32.ShowWindow(open_one, 9)
-            ctypes.windll.user32.SetForegroundWindow(open_one)
-            return {"ok": True, "message": "Both screens are already open."}
-        screens = link.displays(serial)
-        if len(screens) < 2:
-            return {"ok": False, "message": "Only one screen showed up. Check the bottom screen is switched on, then press Refresh."}
-        (top, top_size), (bottom, bottom_size) = screens[:2]
-        command = [PYTHONW, os.path.join(HERE, "thor_both.py"), serial, str(top), top_size, str(bottom), bottom_size,
-                   "1" if control else "0", "1" if sound else "0"]
-        try:
-            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=HERE,
-                                       creationflags=link.NO_WINDOW)
-        except OSError as e:
-            return {"ok": False, "message": str(e)}
-        answer = []
-        reader = threading.Thread(target=lambda: answer.append(process.stdout.readline().decode("utf-8", "replace").strip()), daemon=True)
-        reader.start()
-        reader.join(60)
-        line = answer[0] if answer else ""
-        if line.startswith("ok"):
-            return {"ok": True, "message": line[3:]}
-        return {"ok": False, "message": line[6:] if line.startswith("error") else "Both screens didn't open."}
+    def sound_delay(self):
+        """The whole sound delay as one number, shown next to Sound on PC."""
+        stream = self.player.sound_stream()
+        return stream.delay() if stream else {"total": None}
+
+    RECORDING = "Thor Hub recording"
 
     def record(self, display, sound):
+        """Starts recording a screen to Downloads/From Thor, with no window: record_stop() ends it."""
         serial = self.need()
         if not serial:
             return {"ok": False, "message": "The Thor isn't connected."}
         FROM_THOR.mkdir(parents=True, exist_ok=True)
-        path = FROM_THOR / time.strftime("Thor recording %Y-%m-%d %H.%M.%S.mp4")
-        worked, message = link.show_screen(serial, int(display), True, bool(sound), "AYN Thor (recording, close to stop)", str(path))
-        return {"ok": worked, "message": f"Recording. Close the window to stop: it's saved to {path}" if worked else message}
+        # mkv: still a whole video if the recording is cut off (an mp4 needs a tidy finish to play)
+        self._recording = FROM_THOR / time.strftime("Thor recording %Y-%m-%d %H.%M.%S.mkv")
+        worked, message = link.record(serial, int(display), bool(sound), str(self._recording), self.RECORDING)
+        return {"ok": worked, "message": "Recording…" if worked else message}
+
+    def record_stop(self):
+        link.stop_window(self.RECORDING)
+        path = getattr(self, "_recording", None)
+        if path and path.exists():
+            path = tidy_recording(path)
+            return {"ok": True, "message": f"Saved to {path}", "path": str(path)}
+        return {"ok": False, "message": "The recording didn't save."}
+
+    def show_file(self, path):
+        subprocess.Popen(["explorer", "/select,", path])
+        return True
 
     def screenshot(self, display):
         serial = self.need()
@@ -176,7 +211,7 @@ class Hub:
         serial = self.need()
         if not serial:
             return {"ok": False, "message": "The Thor isn't connected."}
-        worked, message = link.copy_text(serial, text)
+        worked, message = link.copy_text(serial, text, say=lambda line: self.tell(line, "busy"))
         return {"ok": worked, "message": message}
 
     def type_text(self, text):
@@ -240,6 +275,71 @@ class Hub:
         worked, out = link.run("shell", f"mkdir -p {link.quote(path)}", serial=serial) if serial else (False, "")
         return {"ok": worked, "message": "" if worked else "Couldn't make the folder."}
 
+    # The storage itself and the folders Android needs, which Thor Hub never moves or deletes.
+    KEEP = {"/sdcard", "/sdcard/Android", "/sdcard/Android/data", "/sdcard/Android/obb", "/sdcard/Android/media"}
+
+    def _mine(self, paths):
+        return bool(paths) and all(p.startswith("/sdcard/") and p == posixpath.normpath(p) and p not in self.KEEP
+                                   for p in paths)
+
+    def _there(self, serial, path):
+        """True or False, or None when the Thor didn't answer."""
+        worked, out = link.run("shell", f"[ -e {link.quote(path)} ] || [ -L {link.quote(path)} ] && echo yes || echo no",
+                               serial=serial)
+        return {"yes": True, "no": False}.get(out.strip()) if worked else None
+
+    def sizes(self, paths):
+        """How much space the picked things take, for the question before deleting."""
+        serial = self.need()
+        return {"ok": bool(serial), "size": self.nice(sum(link.remote_size(serial, p) for p in paths)) if serial else ""}
+
+    def _change(self, paths, act):
+        """Runs act(serial, path) on each: it returns "" when it worked, else why not. Returns (how many, problems)."""
+        if not self._mine(paths):
+            return 0, ["Android needs that folder, so it stays."]
+        serial = self.need()
+        if not serial:
+            return 0, ["The Thor isn't connected."]
+        if not self._busy.acquire(blocking=False):
+            return 0, ["Wait for the files being copied first."]
+        try:
+            said = [act(serial, p) for p in paths]
+            return said.count(""), [s for s in said if s]
+        finally:
+            self._busy.release()
+
+    def delete(self, paths):
+        """Deletes files and folders on the Thor for good. The page asks first."""
+        def act(serial, path):
+            link.run("shell", f"rm -rf {link.quote(path)}", serial=serial, timeout=600)
+            return "" if self._there(serial, path) is False else f"Couldn't delete {posixpath.basename(path)}."
+        count, problems = self._change(paths, act)
+        return {"ok": not problems, "message": " ".join(problems[:2]) or f"Deleted {self.things(count, paths)}."}
+
+    def move(self, paths, to):
+        """Moves files and folders to another folder on the Thor. Never replaces anything that's there already."""
+        to = to.rstrip("/")
+        if any(p.startswith("/sdcard/Android/") for p in paths + [to + "/"]):
+            return {"ok": False, "message": "Apps keep their own files in Android, so nothing is moved in or out of it."}
+
+        def act(serial, path):
+            name = posixpath.basename(path)
+            target = f"{to}/{name}"
+            if to == path or to.startswith(path + "/"):
+                return f"{name} can't go inside itself."
+            there = self._there(serial, target)
+            if there is not False:
+                return f"{name} is already in that folder." if there else "The Thor didn't answer."
+            link.run("shell", f"mv -n {link.quote(path)} {link.quote(to + '/')}", serial=serial, timeout=600)
+            return "" if self._there(serial, target) and self._there(serial, path) is False else f"Couldn't move {name}."
+        count, problems = self._change(paths, act)
+        return {"ok": not problems, "message": " ".join(problems[:2]) or
+                f"Moved {self.things(count, paths)} to {posixpath.basename(to) if to != '/sdcard' else 'Thor'}."}
+
+    @staticmethod
+    def things(count, paths):
+        return posixpath.basename(paths[0]) if count == 1 else f"{count} things"
+
     def send(self, to, folders=False):
         """Asks for files (or a folder) on the PC and copies them to `to` on the Thor."""
         serial = self.need()
@@ -268,10 +368,10 @@ class Hub:
                 folder = os.path.isdir(path)
                 before = link.remote_size(serial, target) if folder else 0
                 jobs.append({
-                    "name": name, "size": self.size(path), "args": ["push", path, to.rstrip("/") + "/"],
-                    "measure": lambda t=target, b=before: max(0, link.remote_size(serial, t) - b),
+                    "name": name, "size": self.size(path), "args": ["push", path, to.rstrip("/") + "/"], "folder": folder,
+                    "measure": lambda t=target, b=before: max(0, link.remote_size(self.serial or serial, t) - b),
                     # A half-sent file is removed when Cancel is pressed. Folders are left as they are.
-                    "undo": None if folder else lambda t=target: link.run("shell", f"rm -f {link.quote(t)}", serial=serial),
+                    "undo": None if folder else lambda t=target: link.run("shell", f"rm -f {link.quote(t)}", serial=self.serial or serial),
                 })
             place = to.rsplit("/", 1)[-1] or "the Thor"
             failed, stopped, seconds = self._transfer(serial, "Sending", place, jobs)
@@ -333,36 +433,71 @@ class Hub:
     def cancel_transfer(self):
         self._cancel = True
 
+    # adb's words for problems that trying again won't fix. Anything else is taken as the link dropping.
+    FINAL = ("no space", "permission denied", "read-only", "no such file", "cannot stat", "not permitted", "too large")
+
+    def _wait_for_link(self, seconds=60):
+        """The Thor's serial once it's back, or None: it stayed away, or Cancel or Disconnect was pressed."""
+        end = time.time() + seconds
+        while time.time() < end and not self._cancel and not self._left:
+            serial = self.need()
+            if serial:
+                return serial
+            time.sleep(1)
+        return None
+
     def _transfer(self, serial, verb, place, jobs):
-        """Runs each adb push/pull, telling the page how far along it is about twice a second.
+        """Runs each adb push/pull, telling the page how far along it is about twice a second. When the link drops, it
+        waits for the Thor and sends that file again (in a folder, only what hadn't arrived).
         Returns (failed names, the stopped job or None, seconds taken)."""
         self._cancel = False
         total = sum(j["size"] for j in jobs)
         finished, failed, start = 0, [], time.time()
         try:
             for i, job in enumerate(jobs, 1):
-                proc = subprocess.Popen([link.ADB, "-s", serial] + job["args"], stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, creationflags=link.NO_WINDOW)
-                threading.Thread(target=proc.stdout.read, daemon=True).start()  # so a full pipe never stalls adb
-                current = 0
-                while proc.poll() is None:
-                    self.progress({"verb": verb, "place": place, "name": job["name"], "index": i, "count": len(jobs),
-                                   "done": finished + current, "total": total})
-                    if self._cancel:
-                        proc.kill()
-                        proc.wait()
+                for attempt in range(5):
+                    if attempt:
+                        self.tell("The Thor dropped off. Trying again as soon as it's back…", "busy")
+                        serial = self._wait_for_link()
+                        if serial:
+                            self.tell("The Thor is back. Trying again.", "good")
+                    args = job["args"]
+                    if attempt and job.get("folder"):
+                        args = [args[0], "--sync"] + args[1:]
+                    out = []
+                    proc = subprocess.Popen([link.ADB, "-s", serial] + args, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, creationflags=link.NO_WINDOW) if serial else None
+                    if proc:  # read as it goes, so a full pipe never stalls adb
+                        reader = threading.Thread(target=lambda p=proc, o=out: o.append(p.stdout.read()), daemon=True)
+                        reader.start()
+                    current = 0
+                    while proc and proc.poll() is None and not self._cancel:
+                        self.progress({"verb": verb, "place": place, "name": job["name"], "index": i, "count": len(jobs),
+                                       "done": finished + current, "total": total})
+                        time.sleep(0.45)
+                        try:
+                            current = min(job["size"], job["measure"]()) if job["size"] else job["measure"]()
+                        except Exception:
+                            pass
+                    if self._cancel and not (proc and proc.poll() == 0):
+                        if proc and proc.poll() is None:
+                            proc.kill()
+                            proc.wait()
                         if job["undo"]:
                             try:
                                 job["undo"]()
                             except OSError:
                                 pass
                         return failed, job, time.time() - start
-                    time.sleep(0.45)
-                    try:
-                        current = min(job["size"], job["measure"]()) if job["size"] else job["measure"]()
-                    except Exception:
-                        pass
-                if proc.returncode != 0:
+                    if proc and proc.returncode == 0:
+                        break
+                    if proc:
+                        reader.join(2)
+                    said = b"".join(out).decode("utf-8", "replace").lower()
+                    if not proc or any(words in said for words in self.FINAL):
+                        failed.append(job["name"])
+                        break
+                else:
                     failed.append(job["name"])
                 finished += job["size"]
             self.progress({"verb": verb, "place": place, "name": jobs[-1]["name"] if jobs else "", "index": len(jobs),
@@ -395,18 +530,6 @@ class Hub:
                 failed.append(os.path.basename(path))
         return {"ok": not failed, "message": "Couldn't install: " + ", ".join(failed) if failed else "Installed."}
 
-    def install_helper(self):
-        """Installs (or updates) the Thor Hub helper over Wi-Fi: the same as the cable setup, without the cable."""
-        serial = self.need()
-        if not serial:
-            return {"ok": False, "message": "The Thor isn't connected."}
-        if not link.fetch_helper(say=lambda text: self.tell(text, "busy")):
-            return {"ok": False, "message": "Couldn't download the helper. Check this PC's internet connection."}
-        self.tell("Installing the Thor Hub helper on the Thor…", "busy")
-        if not link.install_helper(serial):
-            return {"ok": False, "message": "Couldn't install the helper."}
-        return {"ok": True, "message": "The Thor Hub helper is on the Thor. Copy to Thor now works in any language."}
-
     # ---- helpers ----
     @staticmethod
     def size(path):
@@ -432,6 +555,26 @@ class Hub:
             if n < 1024 or unit == "GB":
                 return f"{n:.0f} {unit}" if unit in ("B", "KB") else f"{n:.1f} {unit}"
             n /= 1024
+
+
+def tidy_recording(path):
+    """A recording stopped mid-way has no length written in it, so players can't seek. ffmpeg (if installed) copies
+    it into a normal mp4 in a second or two, without re-encoding; otherwise the mkv is kept as it is."""
+    import shutil
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return path
+    out = path.with_suffix(".mp4")
+    try:
+        done = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(path), "-c", "copy", "-movflags", "+faststart", str(out)],
+                              capture_output=True, timeout=120, creationflags=link.NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return path
+    if done.returncode == 0 and out.exists() and out.stat().st_size > 0:
+        path.unlink(missing_ok=True)
+        return out
+    out.unlink(missing_ok=True)
+    return path
 
 
 def hdrop(paths):
@@ -554,7 +697,7 @@ def bring_back_open_copy():
     kernel32.CreateMutexW(None, False, "Local\\ThorHub")  # held until Thor Hub closes
     if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
         return False
-    hwnd = user32.FindWindowW(None, TITLE)
+    hwnd = link.find_window(TITLE)
     if hwnd:
         user32.ShowWindow(hwnd, 9)  # SW_RESTORE
         user32.SetForegroundWindow(hwnd)
@@ -572,7 +715,7 @@ def set_window_icon():
     user32.SendMessageW.restype = ctypes.c_ssize_t
     user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
     for _ in range(40):
-        hwnd = user32.FindWindowW(None, TITLE)
+        hwnd = link.find_window(TITLE, os.getpid())
         if hwnd:
             break
         time.sleep(0.25)
@@ -598,7 +741,7 @@ def main():
 
     hub = Hub()
     hub._window = webview.create_window(TITLE, os.path.join(HERE, "thor_hub.html"), js_api=hub,
-                                        width=940, height=820, min_size=(720, 560), background_color="#0e0f12")
+                                        width=1280, height=790, min_size=(720, 560), background_color="#0e0f12")
 
     def dropped(event):
         """Files dragged from Explorer onto the window are sent to the folder that's open."""
@@ -613,6 +756,11 @@ def main():
         from webview.dom import DOMEventHandler
         hub._window.dom.document.events.drop += DOMEventHandler(dropped, True, True)
 
+    def closing():
+        hub.player.stop()
+        hub.player.stop_sound()
+
+    hub._window.events.closing += closing
     webview.start(ready)
 
 

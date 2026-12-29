@@ -3,6 +3,7 @@ import sys
 from pathlib import Path as _Path
 sys.path.insert(0, str(_Path(__file__).resolve().parent.parent / "hub"))  # the program lives in hub
 import base64
+import shlex
 import tempfile
 
 import thor_link as link
@@ -125,6 +126,38 @@ with tempfile.TemporaryDirectory() as folder:
     check("pairing needs a 6-digit code", not link.pair("192.168.1.40:37000", "12")[0])
     check("bad address is refused", link.connect_to("not an address")[0] is None)
 
+    # ---- the simpler link: port 5555 is opened over Wireless debugging, once, and only when asked ----
+    steady = serial; tls = serial.replace(":5555", ":41237")
+    on_wifi.update({tls: True, steady: False}); tcpip["on"] = False; sent.clear()
+    check("other programs never switch the link", link.connect()[0] == tls and not any(a[0] == "tcpip" for s, a in sent))
+    link.save(simple_link=False)
+    check("the way back: the encrypted link stays", link.connect(switch=True)[0] == tls and not any(a[0] == "tcpip" for s, a in sent))
+    link.save(simple_link=True)
+    check("Thor Hub moves to the simpler link", link.connect(switch=True)[0] == steady and (tls, ("tcpip", "5555")) in sent, sent)
+    on_wifi.update({tls: True, steady: False}); tcpip["on"] = False; sent.clear()
+    check("...and doesn't keep asking when that fails", link.connect(switch=True)[0] == tls and not any(a[0] == "tcpip" for s, a in sent))
+    del on_wifi[tls]; on_wifi[steady] = tcpip["on"] = True
+
+    # ---- Copy to Thor puts the helper on the Thor when it's missing ----
+    on_thor, fetched = {"helper": False}, []
+    real_fetch = link.fetch_helper
+
+    def bare_run(*args, serial=None, timeout=20):
+        if args[0] == "install":
+            on_thor["helper"] = True
+            return True, "Success"
+        if "--es" in args and not on_thor["helper"]:
+            return True, "Broadcasting: Intent\nBroadcast completed: result=0"
+        return fake_run(*args, serial=serial, timeout=timeout)
+    link.run = bare_run
+    link.fetch_helper = lambda say=None: fetched.append(1) or False
+    check("no helper and no internet: says so", "internet" in link.copy_text(serial, "あ")[1] and not on_thor["helper"])
+    link.fetch_helper = lambda say=None: fetched.append(1) or True
+    check("installs the helper, then copies", link.copy_text(serial, "い")[0] and clip["text"] == "い")
+    fetched.clear()
+    check("only the first time", link.copy_text(serial, "う")[0] and not fetched)
+    link.fetch_helper = real_fetch
+
     # ---- silent updates ----
     versions = {"installed": 500}
     installs = []
@@ -240,6 +273,50 @@ with tempfile.TemporaryDirectory() as folder:
     hub.connect()
     check("Connect turns auto-reconnect back on", hub._left is False and hub.serial)
 
+    # ---- the Thor hops to another Wi-Fi access point: its Wireless debugging port dies, port 5555 doesn't ----
+    link.SAVED = str(_Path(folder) / "roam.json")
+    tls, steady = "192.168.1.50:40827", "192.168.1.50:5555"
+    state, ports, found = {tls: "device"}, {tls}, []
+
+    def roam_run(*args, serial=None, timeout=20):
+        if args[:2] == ("devices", "-l"):
+            return True, "\n".join(["List of devices attached"] + [f"{a} {s} model:AYN_Thor" for a, s in state.items()])
+        if args[0] == "connect":
+            if args[1] not in ports:
+                return False, f"cannot connect to {args[1]}"
+            state[args[1]] = "device"
+            return True, f"connected to {args[1]}"
+        if args[0] == "disconnect":
+            state.pop(args[1], None)
+            return True, ""
+        if args[:2] == ("mdns", "services"):
+            return True, "\n".join(["List"] + [f"adb-X\t_adb-tls-connect._tcp\t{a}" for a in found])
+        return True, ""
+
+    link.run = roam_run
+    hub = thor_hub.Hub()
+    hub.connect()
+    check("no port 5555: stays on Wireless debugging and remembers it",
+          hub.serial == tls and link.load_saved().get("address") == tls, hub.serial)
+    state[tls] = "offline"
+    ports.clear()
+    p = hub.pulse()
+    check("hop: says it's looking", not p["connected"] and "Looking" in p["message"], p)
+    check("hop: drops the dead port", tls not in state, state)
+    link.SAVED = str(_Path(folder) / "gone.json")  # even with nothing saved
+    check("hop: still looking on later checks", "Looking" in hub.pulse()["message"])
+    found.append("192.168.1.50:44403")
+    ports.update({"192.168.1.50:44403", steady})
+    p = hub.pulse()
+    check("hop: comes back by itself, on port 5555", p.get("connected") and "Reconnected" in p["message"] and hub.serial == steady, hub.serial)
+    check("hop: remembers port 5555", link.load_saved().get("address") == steady)
+    state.clear()
+    state[tls] = "offline"
+    link.SAVED = str(_Path(folder) / "gone2.json")
+    check("a dead port alone is enough to find port 5555", link.connect()[0] == steady)
+    link.run = update_run
+    link.SAVED = str(_Path(folder) / "none.json")
+
     # ---- the hub itself ----
     hub = thor_hub.Hub()
     hub.serial = serial
@@ -247,6 +324,35 @@ with tempfile.TemporaryDirectory() as folder:
     check("hub refuses an unknown key", not hub.key("explode")["ok"])
     check("hub sizes files", thor_hub.Hub.nice(1536) == "2 KB" and thor_hub.Hub.nice(5 * 1024 ** 3) == "5.0 GB")
     check("reads this PC's clipboard without failing", isinstance(thor_hub.pc_clipboard_text(), str))
+
+    # ---- moving and deleting on the Thor ----
+    disk = {"/sdcard/Download/a.txt", "/sdcard/Download/it's b", "/sdcard/ROMs/a.txt", "/sdcard/Android/data"}
+    did, disk_before = [], link.run
+
+    def disk_run(*args, serial=None, timeout=20):
+        if args[0] == "shell" and len(args) == 2 and args[1][:2] in ("[ ", "rm", "mv"):
+            words = shlex.split(args[1])
+            if words[0] == "[":
+                return True, "yes" if words[2] in disk else "no"
+            did.append(args[1])
+            disk.discard(words[2])
+            if words[0] == "mv":
+                disk.add(words[3] + words[2].rsplit("/", 1)[1])
+            return True, ""
+        return disk_before(*args, serial=serial, timeout=timeout)
+    link.run = disk_run
+    r = hub.move(["/sdcard/Download/a.txt"], "/sdcard/ROMs")
+    check("a move never replaces a file", not r["ok"] and "already" in r["message"] and not did, r)
+    r = hub.move(["/sdcard/Download/it's b"], "/sdcard/ROMs")
+    check("moves a file", r["ok"] and "/sdcard/ROMs/it's b" in disk and "/sdcard/Download/it's b" not in disk, (r, disk))
+    did.clear()
+    check("a folder can't go inside itself", not hub.move(["/sdcard/ROMs"], "/sdcard/ROMs/psp")["ok"] and not did)
+    for bad in ("/sdcard", "/sdcard/Android/data", "/sdcard/ROMs/..", "/data/local/x", "/sdcard/"):
+        check(f"won't delete {bad}", not hub.delete([bad])["ok"] and not did, did)
+    check("won't move an app's own files", not hub.move(["/sdcard/Android/data/x"], "/sdcard/ROMs")["ok"] and not did)
+    r = hub.delete(["/sdcard/ROMs/it's b"])
+    check("deletes only what was picked", r["ok"] and disk == {"/sdcard/Download/a.txt", "/sdcard/ROMs/a.txt", "/sdcard/Android/data"}, (r, disk))
+    link.run = disk_before
 
     # ---- live progress while sending big files ----
     class FakeCopy:
@@ -311,6 +417,34 @@ with tempfile.TemporaryDirectory() as folder:
         check("Cancel says it stopped", r["ok"] and r["message"].startswith("Stopped"), r)
         check("can send again after Cancel", hub._busy.acquire(blocking=False))
         hub._busy.release()
+        # ---- the link drops half way: waits for the Thor, then sends it again ----
+        thor_hub.time.sleep = sleep
+        starts, says = [], [b"adb: error: failed to copy: connect failed: closed", b""]
+
+        class DroppedCopy(FakeCopy):
+            def __init__(self, command, *a, **k):
+                super().__init__()
+                starts.append(command)
+                said = says[min(len(starts), len(says)) - 1]
+                self.stdout = type("Out", (), {"read": lambda self: said})()
+                self.returncode = 1 if said else 0
+        real_need = hub.need
+        away = {"n": 0}
+
+        def need():  # gone for a moment, then back
+            away["n"] += 1
+            return None if away["n"] in (2, 3) else serial
+        hub.need = need
+        thor_hub.subprocess.Popen = DroppedCopy
+        r = hub.push([str(big)], "/sdcard/ROMs/switch")
+        check("a dropped transfer is sent again by itself", r["ok"] and r["message"].startswith("Sent") and len(starts) == 2, (r, len(starts)))
+        starts.clear(); away["n"] = 9
+        r = hub.push([pc], "/sdcard/ROMs/")
+        check("a dropped folder only sends what's missing", r["ok"] and "--sync" not in starts[0] and "--sync" in starts[1], starts)
+        starts.clear(); says[:] = [b"adb: error: failed to copy: No space left on device"]
+        r = hub.push([str(big)], "/sdcard/ROMs/switch")
+        check("a full Thor isn't tried again", not r["ok"] and len(starts) == 1, (r, len(starts)))
+        hub.need, thor_hub.subprocess.Popen = real_need, popen
         # ---- Share: copied to this PC and put on the clipboard ----
         thor_hub.time.sleep = sleep
         grown["n"] = 0
@@ -329,6 +463,26 @@ with tempfile.TemporaryDirectory() as folder:
           and drop[20:].decode("utf-16-le") == "C:\\a.txt\0C:\\b\\c.mp4\0\0", drop)
     check("says how long it took", thor_hub.Hub.took(42) == "42 s" and thor_hub.Hub.took(581) == "9 min 41 s"
           and thor_hub.Hub.took(3700) == "1 h 01 min")
+
+# ---- finding our own window, not one of Explorer's invisible ones with the same title ----
+import ctypes
+import os
+import tkinter
+from ctypes import wintypes
+root = tkinter.Tk()
+root.withdraw()
+root.title("Thor Hub test window")
+root.update()
+real = link.find_window("Thor Hub test window", os.getpid())
+check("finds a window by its title", bool(real))
+check("only in the program asked for", link.find_window("Thor Hub test window", 4) is None)
+kind = ctypes.create_unicode_buffer(256)
+ctypes.windll.user32.GetClassNameW(wintypes.HWND(real), kind, 256)
+shell_before, link.SHELL_WINDOWS = link.SHELL_WINDOWS, (kind.value,)
+check("skips Explorer's own windows", link.find_window("Thor Hub test window") is None)
+link.SHELL_WINDOWS = shell_before
+root.destroy()
+check("no window, no answer", not link.window_open("Thor Hub test window"))
 
 print("\nAll Thor Hub tests passed." if not failures else f"\n{failures} test(s) failed.")
 sys.exit(1 if failures else 0)

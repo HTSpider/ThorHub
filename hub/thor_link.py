@@ -5,6 +5,9 @@ Ways in, tried in order:
 2. the address that worked last time (kept in user-data/thor-wireless.json),
 3. Android's Wireless debugging, found on the network (once the Thor has been paired with a code),
 4. a Thor plugged in by USB, which is switched to Wi-Fi so the cable can come out.
+
+Android switches Wireless debugging off (and gives it a new port next time) whenever the Thor hops to another Wi-Fi
+access point. Port 5555 survives that, so it's used whenever it's open.
 """
 import base64
 import glob
@@ -139,7 +142,8 @@ def devices():
 
 
 def connected_wireless():
-    return next((d["serial"] for d in devices() if d["state"] == "device" and is_wireless(d["serial"])), None)
+    up = [d["serial"] for d in devices() if d["state"] == "device" and is_wireless(d["serial"])]
+    return next((s for s in up if s.endswith(f":{WIFI_PORT}")), up[0] if up else None)
 
 
 def try_connect(address):
@@ -153,22 +157,64 @@ def try_connect(address):
     return False
 
 
-def connect(say=lambda text: None):
-    """Finds the Thor on Wi-Fi. Returns (serial, message)."""
+def steady_address(address):
+    """The same Thor on port 5555, which keeps working when it changes Wi-Fi access point (None without an IP)."""
+    found = re.match(r"^(\d+\.\d+\.\d+\.\d+):\d+$", address or "")
+    return f"{found.group(1)}:{WIFI_PORT}" if found else None
+
+
+_opened = []  # when this program last asked the Thor to open port 5555
+
+
+def open_steady(address, steady):
+    """Has the Thor open port 5555 (until it restarts) and moves there. Wireless debugging's encrypted link breaks off
+    now and then while sending a lot; this one isn't encrypted, but still only lets in computers the Thor has approved.
+    Turn it off with "simple_link": false in thor-wireless.json. Returns True when it's connected on 5555."""
+    if not load_saved().get("simple_link", True) or (_opened and time.time() - _opened[0] < 1800):
+        return False
+    _opened[:] = [time.time()]
+    if not run("tcpip", str(WIFI_PORT), serial=address, timeout=10)[0]:
+        return False
+    for _ in range(4):  # the Thor's side starts again, which takes a second or two
+        time.sleep(1)
+        if try_connect(steady):
+            return True
+    try_connect(address)
+    return False
+
+
+def settle(address, switch=False):
+    """Moves a fresh connection to port 5555 and remembers it. With switch, asks the Thor to open that port if it's
+    shut: only for Thor Hub while it connects, as that cuts off anything using the old link. Returns the address to use."""
+    steady = steady_address(address)
+    if steady and load_saved().get("simple_link", True) and (
+            steady == address or try_connect(steady) or (switch and open_steady(address, steady))):
+        address = steady
+    if steady and load_saved().get("address") != address:
+        save(address=address)
+    return address
+
+
+def connect(say=lambda text: None, switch=False):
+    """Finds the Thor on Wi-Fi. Returns (serial, message). switch: see settle."""
     serial = connected_wireless()
     if serial:
-        return serial, "Connected over Wi-Fi."
+        return settle(serial, switch), "Connected over Wi-Fi."
 
+    dead = [d["serial"] for d in devices() if d["state"] == "offline" and is_wireless(d["serial"])]
+    for address in dead:
+        run("disconnect", address, timeout=5)  # its port is gone: stop adb retrying it
     saved = load_saved().get("address")
-    if saved:
-        say(f"Trying {saved}…")
-        if try_connect(saved):
-            return saved, "Connected over Wi-Fi."
+    tries = [a for known in [saved] + dead for a in (steady_address(known), known) if a]
+    for address in dict.fromkeys(tries):
+        say(f"Trying {address}…")
+        if try_connect(address):
+            return settle(address, switch), "Connected over Wi-Fi."
 
     say("Looking for Wireless debugging on the network…")
     for address in parse_mdns(run("mdns", "services", timeout=8)[1]):
         if try_connect(address):
-            return address, "Connected over Wi-Fi (Wireless debugging)."
+            return settle(address, switch), "Connected over Wi-Fi (Wireless debugging)."
 
     cabled = [d for d in devices() if d["state"] == "device" and not is_wireless(d["serial"])
               and not d["serial"].startswith("emulator-")]
@@ -260,11 +306,31 @@ def set_volume(serial, level):
     return run("shell", "cmd", "media_session", "volume", "--stream", "3", "--set", str(int(level)), serial=serial, timeout=8)[0]
 
 
+_com = threading.local()
+
+
+def _com_ready():
+    """Windows' sound settings need COM set up on the asking thread (once per thread)."""
+    if not getattr(_com, "ready", False):
+        import comtypes
+        try:
+            comtypes.CoInitialize()
+        except OSError:  # already set up on this thread, another way
+            pass
+        _com.ready = True
+
+
 def pc_sound_sessions():
     """The screen windows' sound on this PC: Windows keeps a volume for each app playing sound (the Volume mixer)."""
     try:
         from pycaw.pycaw import AudioUtilities
-        return [s for s in AudioUtilities.GetAllSessions() if s.Process and s.Process.name().lower() == "scrcpy.exe"]
+        import thor_sound
+        _com_ready()
+        mine = os.getpid() if thor_sound.active() else None  # Thor Hub's own player (thor_sound) plays from here
+        found = [s for s in AudioUtilities.GetAllSessions() if s.Process and s.Process.is_running()
+                 and (s.Process.name().lower() == "scrcpy.exe" or s.Process.pid == mine)]
+        # Windows keeps finished sessions around for a while; the ones still playing (state 1) come first.
+        return sorted(found, key=lambda s: s.State != 1)
     except Exception:  # no pycaw, or Windows' sound service is busy
         return []
 
@@ -279,6 +345,18 @@ def set_pc_volume(level):
     sessions = pc_sound_sessions()
     for session in sessions:
         session.SimpleAudioVolume.SetMasterVolume(max(0, min(100, level)) / 100, None)
+    return bool(sessions)
+
+
+def pc_muted():
+    sessions = pc_sound_sessions()
+    return bool(sessions and sessions[0].SimpleAudioVolume.GetMute())
+
+
+def set_pc_mute(muted):
+    sessions = pc_sound_sessions()
+    for session in sessions:
+        session.SimpleAudioVolume.SetMute(bool(muted), None)
     return bool(sessions)
 
 
@@ -355,9 +433,33 @@ def show_both(serial, screens, control=True, sound=True):
     return True, " ".join(["Both screens open."] + notes)
 
 
-def window_open(title):
+SHELL_WINDOWS = ("Windows.Internal.Shell.TabProxyWindow", "CabinetWClass")
+
+
+def find_window(title, pid=None):
+    """The program window with this title (only that program's, given a pid), or None. Not FindWindowW(None, title):
+    Explorer keeps invisible windows of its own titled after open programs, and that often returns one of those, so
+    the Thor's screens ended up tiny in the corner of the desktop."""
     import ctypes
-    return bool(ctypes.windll.user32.FindWindowW(None, title))
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")  # its own copy, so these types don't clash with other modules'
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    hwnd = user32.FindWindowExW(None, None, None, title)
+    while hwnd:
+        kind, owner = ctypes.create_unicode_buffer(256), wintypes.DWORD()
+        user32.GetClassNameW(hwnd, kind, 256)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if kind.value not in SHELL_WINDOWS and pid in (None, owner.value):
+            return hwnd
+        hwnd = user32.FindWindowExW(None, hwnd, None, title)
+    return None
+
+
+def window_open(title):
+    return bool(find_window(title))
 
 
 def plain_error(lines):
@@ -367,7 +469,7 @@ def plain_error(lines):
     if "capture audio" in text or "registerAudioPolicy" in text:
         return "sound"
     if "device" in text.lower() and ("not found" in text.lower() or "offline" in text.lower()):
-        return "The Thor dropped off the Wi-Fi. Press Refresh and try again."
+        return "The Thor dropped off the Wi-Fi. Try again in a moment."
     return "The screen didn't open: " + (text.replace("ERROR:", "").strip() or "scrcpy stopped") + "."
 
 
@@ -400,6 +502,18 @@ def launch(command, title, wait=20, sound_check=3.0):
             del lines[:-40]
     threading.Thread(target=drain, daemon=True).start()
     wants_sound = "--no-audio" not in command
+    if "--no-window" in command:  # sound only: nothing to wait for but the sound being refused, or scrcpy stopping
+        watch_until = time.time() + sound_check
+        while time.time() < watch_until and process.poll() is None and not sound_refused(lines):
+            time.sleep(0.15)
+        if sound_refused(lines):
+            stop_window(title)
+            return False, "sound"
+        if process.poll() is not None:
+            time.sleep(0.2)
+            RUNNING.pop(title, None)
+            return False, plain_error(lines)
+        return True, ""
     give_up = time.time() + wait
     while time.time() < give_up:
         if window_open(title):
@@ -434,6 +548,14 @@ def stop_window(title):
         time.sleep(0.1)
 
 
+# Sound over Wi-Fi, tuned for low delay (the Thor is on strong 5 GHz Wi-Fi):
+# - raw (uncompressed) sound skips Opus packing on the Thor and unpacking here, which costs delay; ~1.5 Mbit/s is
+#   nothing on 5 GHz. (Crackling once blamed on this was GameNative's ALSA driver: it crackled on the Thor too.)
+# - scrcpy's 50 ms default buffer runs dry on a Wi-Fi hiccup; 60 ms still glitched now and then, 90 ms rides them out.
+# - the larger output buffer stops Windows-side glitches.
+WIFI_SOUND = ["--audio-codec=raw", "--audio-buffer=90", "--audio-output-buffer=10"]
+
+
 def show_screen(serial, display=0, control=True, sound=True, title="AYN Thor", record=None, place=None, bit_rate="12M",
                 borderless=False):
     """Opens a window with the Thor's screen, and waits until it's up. With control, the PC's mouse and keyboard work
@@ -444,7 +566,7 @@ def show_screen(serial, display=0, control=True, sound=True, title="AYN Thor", r
     if window_open(title):
         return True, "That screen is already open."
     command = [scrcpy, "-s", serial, f"--display-id={display}", f"--window-title={title}",
-               f"--video-bit-rate={bit_rate}", "--max-fps=60", "--shortcut-mod=lalt,ralt"]
+               f"--video-bit-rate={bit_rate}", "--max-fps=60", "--shortcut-mod=lalt,ralt", "--no-mouse-hover"] + WIFI_SOUND
     if place:
         x, y, width, height = place
         command += [f"--window-x={x}", f"--window-y={y}", f"--window-width={width}", f"--window-height={height}"]
@@ -475,17 +597,89 @@ def show_screen(serial, display=0, control=True, sound=True, title="AYN Thor", r
     return (True, "Screen open.") if worked else (False, "The Thor wouldn't share its screen." if problem == "sound" else problem)
 
 
-def copy_text(serial, text):
-    """Puts text on the Thor's clipboard (any language), through the Thor Hub helper's PcClipboard."""
+def listen(serial, title="AYN Thor sound"):
+    """Plays the Thor's sound on this PC with no screen window, for playing on the Thor while hearing it here. The
+    Thor's own speakers are quiet until it stops. Stop it with stop_window(title).
+    Thor Hub plays it itself (thor_sound: a smart cushion that keeps the delay as low as the Wi-Fi allows); scrcpy's
+    own player, with its fixed cushion, is the fallback if that can't start."""
+    scrcpy = find_scrcpy()
+    if not scrcpy:
+        return False, "scrcpy isn't installed. Run: winget install Genymobile.scrcpy"
+    if title in RUNNING and RUNNING[title].poll() is None:
+        return True, "The sound is already playing on this PC."
+    import thor_sound
+    for dup in (False, True):  # sound on the PC only usually works; on both is the rare fallback
+        stream = thor_sound.Stream(ADB, serial, scrcpy)
+        try:
+            worked, problem = stream.start(dup=dup)
+        except Exception as e:  # something unexpected in Thor Hub's own player: scrcpy's still works
+            stream.stop()
+            worked, problem = False, f"Thor Hub's player failed: {e}"
+        if worked:
+            RUNNING[title] = stream
+            return True, ("The Thor's sound plays on this PC and on the Thor." if dup else
+                          "The Thor's sound plays on this PC. Its own speakers are quiet until you turn it off.")
+        if problem != "sound":
+            break
+    else:
+        return False, "The Thor wouldn't share its sound just now (another app may be using it). Try again in a moment."
+    return listen_scrcpy(serial, title)
+
+
+def listen_scrcpy(serial, title):
+    """scrcpy's own sound player: a fixed cushion, so more delay, but it's the tried and tested one."""
+    scrcpy = find_scrcpy()
+    command = [scrcpy, "-s", serial, "--no-video", "--no-control", "--no-window"] + WIFI_SOUND
+    worked, problem = launch(command + ["--audio-source=playback"], title)
+    if worked:
+        return True, "The Thor's sound plays on this PC. Its own speakers are quiet until you close the sound window."
+    if problem != "sound":
+        return False, problem
+    worked, problem = launch(command + ["--audio-dup"], title)  # rarely needed: sound on both
+    if worked:
+        return True, "The Thor's sound plays on this PC and on the Thor."
+    return False, ("The Thor wouldn't share its sound just now (another app may be using it). Try again in a moment."
+                   if problem == "sound" else problem)
+
+
+def record(serial, display, sound, path, title):
+    """Records a screen to a file with no window; stop it with stop_window(title). Records the sound too when the
+    Thor shares it, else just the picture."""
+    scrcpy = find_scrcpy()
+    if not scrcpy:
+        return False, "scrcpy isn't installed. Run: winget install Genymobile.scrcpy"
+    command = [scrcpy, "-s", serial, f"--display-id={display}", "--no-window", "--no-control", f"--record={path}",
+               "--video-bit-rate=12M", "--max-fps=60"]
+    if sound:
+        worked, problem = launch(command + ["--audio-dup"], title)
+        if worked:
+            return True, ""
+        worked, problem = launch(command + ["--audio-source=playback"], title) if problem == "sound" else (False, problem)
+        if worked or problem != "sound":
+            return worked, problem
+    worked, problem = launch(command + ["--no-audio"], title)
+    return worked, problem
+
+
+def copy_text(serial, text, say=lambda text: None):
+    """Puts text on the Thor's clipboard (any language), through the Thor Hub helper's PcClipboard. The first time,
+    it puts the helper on the Thor."""
     if not text:
         return False, "Nothing to copy."
     b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
-    worked, out = run("shell", "am", "broadcast", "-n", f"{HELPER_PACKAGE}/.PcClipboard", "--es", "b64", b64, serial=serial)
+
+    def put():
+        return run("shell", "am", "broadcast", "-n", f"{HELPER_PACKAGE}/.PcClipboard", "--es", "b64", b64, serial=serial)
+    worked, out = put()
+    if worked and "result=0" in out and "copied" not in out:  # nothing answered: the helper isn't on the Thor yet
+        if not fetch_helper(say):
+            return False, "Couldn't download the Thor Hub helper. Check this PC's internet connection."
+        say("Installing the Thor Hub helper on the Thor…")
+        if not install_helper(serial):
+            return False, "Couldn't install the Thor Hub helper on the Thor. Use Type it instead."
+        worked, out = put()
     if worked and "result=1" in out:
         return True, "On the Thor's clipboard. Long-press a text box on the Thor and choose Paste."
-    if "result=0" in out and "copied" not in out:
-        return False, ("Copy to Thor needs the Thor Hub helper on the Thor. Install it from Buttons & apps, "
-                       "or use Type it instead.")
     return False, "Couldn't reach the Thor's clipboard."
 
 
@@ -578,7 +772,7 @@ def setup_usb(say=print):
         if not install_helper(usb):
             say("Couldn't install the helper. Thor Hub still works, but Copy to Thor needs it.")
     else:
-        say("Couldn't download the helper. Thor Hub still works; install it later from Buttons & apps.")
+        say("Couldn't download the helper. Thor Hub still works; it's fetched again the first time you press Copy to Thor.")
     say("Switching on Wireless debugging, so the cable isn't needed again…")
     say("  If the Thor asks 'Allow wireless debugging on this network?', tick Always allow and tap Allow.")
     run("shell", "settings", "put", "global", "adb_wifi_enabled", "1", serial=usb)
