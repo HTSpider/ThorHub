@@ -46,5 +46,11 @@ const on = { connected: true, name: "Thor", displays: [[0, ""], [4, ""]] };
   h = open({ play: () => ({ ok: true, message: "Playing." }) }); h.run("play('top')"); await later(10);
   for (let i = 0; i < 6; i++) { h.run("playStopped('gone')"); await later(10); }
   check("a picture that keeps dropping stops trying", h.run("playing") === "" && h.count("play") === 5, h.count("play"));
+
+  h = open({ pulse: { connected: true, sound: true }, screens: [[0, ""], [4, ""]] });
+  h.run(`show(${JSON.stringify({ ...on, displays: [[0, ""]] })}); started = true`); await later(20);
+  check("one screen found: Both is off", h.run("screens.length") === 1);
+  h.run("pulse()"); await later(20); h.run("pulse()"); await later(20);
+  check("the bottom screen is found later, then it stops looking", h.run("screens.length") === 2 && h.count("screens") === 1, h.calls);
   process.exit(failures ? 1 : 0);
 })();

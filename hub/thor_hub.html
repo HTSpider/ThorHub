@@ -476,6 +476,7 @@ function show(s) {
   if (s.message) tell(s.message, s.connected ? "good" : "bad");
   if (s.scrcpy === false) tell("scrcpy isn't installed, so screens won't open. Run: winget install Genymobile.scrcpy", "bad");
   if (s.connected) {
+    looks = 0;
     drawScreens(s.displays || screens);
     go(remember("pane") === "files" ? "files" : "screens");
     keepSound(false);
@@ -807,7 +808,7 @@ function stopTransfer() {
 }
 
 // ---------- keeping up with the Thor ----------
-let misses = 0, started = false;
+let misses = 0, started = false, looks = 0;
 async function pulse() {
   if (!started || (document.hidden && !soundWanted) || !window.pywebview) return;  // minimised counts as hidden, and the sound must still come back
   const p = await call("pulse");
@@ -819,9 +820,17 @@ async function pulse() {
     drawHeader(state);
     drawVolume(p.volume);
     keepSound(p.sound);
+    findBottom();
   } else if (state.connected && ++misses >= 2) {
     show(Object.assign(await call("status"), { message: p.message }));
   }
+}
+// The bottom screen isn't always listed on connecting (it was off, or the Thor was slow to answer): look again for a while.
+async function findBottom() {
+  if (screens.length > 1 || playing || looks >= 20) return;
+  looks++;
+  const found = await call("screens");
+  if (Array.isArray(found) && found.length > 1 && !playing) drawScreens(found);
 }
 setInterval(pulse, 6000);
 

@@ -115,6 +115,10 @@ class Hub:
         return result
 
     # ---- screens ----
+    def screens(self):
+        """The Thor's screens right now, for when only one was found on connecting."""
+        return link.displays(self.serial) if self.serial else []
+
     def play(self, which, sound, displays=None):
         """Plays the Thor's top, bottom or both screens inside this window (thor_player.py)."""
         serial = self.need()
