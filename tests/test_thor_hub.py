@@ -43,6 +43,9 @@ check("no volume from an error", link.parse_volume("Error: no media session") is
 check("no Wi-Fi address when off", link.parse_wifi_ip("30: wlan0: <BROADCAST> state DOWN") is None)
 check("reads both screens", link.parse_displays(
     "[server] INFO: List of displays:\n    --display-id=0    (1920x1080)\n    --display-id=4    (1240x1080)\n") == [(0, "1920x1080"), (4, "1240x1080")])
+check("reads both screens from scrcpy 5.1 and up", link.parse_displays(
+    'List of displays:\n    --display-id=0    (1920x1080 420dpi, internal, "Built-in Screen")\n'
+    '    --display-id=4    (1240x1080 420dpi, external, "Second (bottom) screen")\n') == [(0, "1920x1080"), (4, "1240x1080")])
 listing = link.parse_listing("Music/\nb.txt\nAlarms/\nA.png\nls: ./x: Permission denied\n")
 check("folders first, then files", [i["name"] for i in listing] == ["Alarms", "Music", "A.png", "b.txt"], listing)
 check("quotes a path with a quote in it", link.quote("it's here") == "'it'\\''s here'")

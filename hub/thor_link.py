@@ -108,8 +108,9 @@ def parse_wifi_ip(text):
 
 
 def parse_displays(text):
-    """`scrcpy --list-displays` → [(id, "1920x1080")]."""
-    return [(int(i), size) for i, size in re.findall(r"--display-id=(\d+)\s+\((\d+x\d+)\)", text)]
+    """`scrcpy --list-displays` → [(id, "1920x1080")]. scrcpy 5.1 and up add more after the size, like
+    (1920x1080 420dpi, internal, "Built-in Screen")."""
+    return [(int(i), size) for i, size in re.findall(r"--display-id=(\d+)\s+\((\d+x\d+)\b", text)]
 
 
 def parse_listing(text):
